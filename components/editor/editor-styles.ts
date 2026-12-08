@@ -12,3 +12,7 @@ export const blackButton =
 
 export const brandInput =
   "text-foreground focus-visible:border-brand focus-visible:ring-brand/40";
+
+// Solid AI-accent action (AI sidebar send / generate buttons).
+export const aiButton =
+  "bg-ai text-white hover:bg-ai/85 hover:text-white disabled:bg-ai/40";

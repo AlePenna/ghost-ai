@@ -28,6 +28,7 @@
 - Project records, spec records, and task run records belong in PostgreSQL.
 - Canvas content and Markdown output are stored in and retrieved from Vercel Blob.
 - The blob URL is stored in the database (`canvasJsonPath`, `filePath`) as the reference to the artifact.
+- The Blob store is private: blobs are written with `access: "private"` and only read server-side through access-checked API routes, never fetched by the browser directly.
 
 ## Auth and Collaboration Model
 

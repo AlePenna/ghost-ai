@@ -29,10 +29,11 @@ const HANDLE_POSITIONS = [
 /**
  * Small white dots with a dark border, hidden until the node is hovered. They
  * stay hit-testable while transparent, so a connection can still be dropped
- * onto them.
+ * onto them. `z-10` keeps every side above the shape, label and the resize
+ * controls, which sit at the same edge midpoints while the node is selected.
  */
 const HANDLE_CLASS =
-  "h-2! w-2! min-w-0! min-h-0! rounded-full! border! border-base! bg-copy-primary! opacity-0 transition-opacity duration-150 group-hover:opacity-100";
+  "z-10 h-2! w-2! min-w-0! min-h-0! rounded-full! border! border-base! bg-copy-primary! opacity-0 transition-opacity duration-150 group-hover:opacity-100";
 
 /**
  * Renderer for the `canvasNode` type: draws `data.shape` with an editable
@@ -78,6 +79,10 @@ export function CanvasNode({ id, data, selected }: NodeProps<CanvasNodeType>) {
           id={position}
           type="source"
           position={position}
+          // Every side can start and end a connection (Loose mode).
+          isConnectable
+          isConnectableStart
+          isConnectableEnd
           className={HANDLE_CLASS}
         />
       ))}

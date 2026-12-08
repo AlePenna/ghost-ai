@@ -3,6 +3,10 @@
 import { useState, type ReactNode } from "react";
 
 import { AiSidebar } from "@/components/editor/ai-sidebar";
+import {
+  CanvasSaveProvider,
+  useCanvasSaveState,
+} from "@/components/editor/canvas-save-context";
 import { EditorHome } from "@/components/editor/editor-home";
 import { EditorNavbar } from "@/components/editor/editor-navbar";
 import { ProjectDialogs } from "@/components/editor/project-dialogs";
@@ -37,6 +41,7 @@ export function EditorShell({
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const templateImporterRef = useTemplateImporterRef();
+  const [canvasSave, setCanvasSave] = useCanvasSaveState();
   const actions = useProjectActions();
 
   return (
@@ -49,6 +54,9 @@ export function EditorShell({
         onToggleAiSidebar={workspace ? () => setIsAiOpen((o) => !o) : undefined}
         onShare={() => setIsShareOpen(true)}
         onOpenTemplates={() => setIsTemplatesOpen(true)}
+        saveStatus={canvasSave.status}
+        onSave={canvasSave.saveNow ?? undefined}
+        isWorkspace={Boolean(workspace)}
       />
       {workspace ? (
         // Full-bleed canvas; both sidebars float over it (absolute, z-30) so
@@ -63,7 +71,9 @@ export function EditorShell({
           )}
         >
           <TemplateImportProvider importerRef={templateImporterRef}>
-            {children}
+            <CanvasSaveProvider setState={setCanvasSave}>
+              {children}
+            </CanvasSaveProvider>
           </TemplateImportProvider>
           <ProjectSidebar
             isOpen={isOpen}
@@ -76,7 +86,7 @@ export function EditorShell({
             onRenameProject={actions.openRename}
             onDeleteProject={actions.openDelete}
           />
-          <AiSidebar isOpen={isAiOpen} />
+          <AiSidebar isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} />
         </div>
       ) : (
         <>

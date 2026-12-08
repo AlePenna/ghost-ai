@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 
+import { deleteProjectCanvas } from "@/lib/canvas-storage";
 import { prisma } from "@/lib/prisma";
 
 async function authorize(projectId: string) {
@@ -63,7 +64,19 @@ export async function DELETE(
   const { error } = await authorize(projectId);
   if (error) return error;
 
-  await prisma.project.delete({ where: { id: projectId } });
+  const { canvasJsonPath } = await prisma.project.delete({
+    where: { id: projectId },
+    select: { canvasJsonPath: true },
+  });
+
+  // After the row is gone, so a failed Blob call never leaves a project
+  // without its canvas. The project is deleted either way; a leftover blob is
+  // only logged.
+  try {
+    await deleteProjectCanvas(projectId, canvasJsonPath);
+  } catch (blobError) {
+    console.error("Failed to delete project canvas", blobError);
+  }
 
   return Response.json({ success: true });
 }
