@@ -1,6 +1,7 @@
 "use client";
 
 import { Bot, X } from "lucide-react";
+import { useRef, type RefObject } from "react";
 
 import { AiArchitectTab } from "@/components/editor/ai-architect-tab";
 import { AiSpecsTab } from "@/components/editor/ai-specs-tab";
@@ -11,6 +12,8 @@ import { cn } from "@/lib/utils";
 interface AiSidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Receives focus when the panel closes with focus inside it. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 const tabTrigger =
@@ -21,9 +24,20 @@ const tabTrigger =
  * and slides fully off-screen when closed. Open state is owned by the parent.
  * Desktop only.
  */
-export function AiSidebar({ isOpen, onClose }: AiSidebarProps) {
+export function AiSidebar({ isOpen, onClose, returnFocusRef }: AiSidebarProps) {
+  const asideRef = useRef<HTMLElement>(null);
+
+  // Closing makes the panel inert, which would drop focus to <body>. Only
+  // move it when it was inside; a close from the navbar keeps its focus.
+  function handleClose() {
+    const hadFocus = asideRef.current?.contains(document.activeElement);
+    onClose();
+    if (hadFocus) returnFocusRef?.current?.focus();
+  }
+
   return (
     <aside
+      ref={asideRef}
       aria-label="AI Workspace"
       aria-hidden={!isOpen}
       inert={!isOpen}
@@ -47,7 +61,7 @@ export function AiSidebar({ isOpen, onClose }: AiSidebarProps) {
         <Button
           variant="ghost"
           size="icon-sm"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Close AI sidebar"
           className="text-copy-muted hover:text-copy-primary"
         >
@@ -66,7 +80,13 @@ export function AiSidebar({ isOpen, onClose }: AiSidebarProps) {
             </TabsTrigger>
           </TabsList>
         </div>
-        <TabsContent value="architect" className="flex min-h-0 flex-col">
+        {/* Kept mounted (hidden when inactive) so the draft and chat survive
+            switching tabs. */}
+        <TabsContent
+          value="architect"
+          keepMounted
+          className="flex min-h-0 flex-col"
+        >
           <AiArchitectTab />
         </TabsContent>
         <TabsContent value="specs" className="flex min-h-0 flex-col">

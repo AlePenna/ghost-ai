@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { AiSidebar } from "@/components/editor/ai-sidebar";
 import {
@@ -38,6 +38,7 @@ export function EditorShell({
 }: EditorShellProps) {
   const [isOpen, setIsOpen] = useState(Boolean(workspace));
   const [isAiOpen, setIsAiOpen] = useState(true);
+  const aiToggleRef = useRef<HTMLButtonElement>(null);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const templateImporterRef = useTemplateImporterRef();
@@ -52,6 +53,7 @@ export function EditorShell({
         projectName={workspace?.name}
         isAiSidebarOpen={isAiOpen}
         onToggleAiSidebar={workspace ? () => setIsAiOpen((o) => !o) : undefined}
+        aiToggleRef={aiToggleRef}
         onShare={() => setIsShareOpen(true)}
         onOpenTemplates={() => setIsTemplatesOpen(true)}
         saveStatus={canvasSave.status}
@@ -86,7 +88,11 @@ export function EditorShell({
             onRenameProject={actions.openRename}
             onDeleteProject={actions.openDelete}
           />
-          <AiSidebar isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} />
+          <AiSidebar
+            isOpen={isAiOpen}
+            onClose={() => setIsAiOpen(false)}
+            returnFocusRef={aiToggleRef}
+          />
         </div>
       ) : (
         <>

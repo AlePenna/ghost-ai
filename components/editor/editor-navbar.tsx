@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import { brandButton, brandGhostButton } from "@/components/editor/editor-styles";
@@ -29,6 +29,8 @@ interface EditorNavbarProps {
   projectName?: string;
   isAiSidebarOpen?: boolean;
   onToggleAiSidebar?: () => void;
+  /** Ref to the AI toggle, so the sidebar can return focus to it. */
+  aiToggleRef?: Ref<HTMLButtonElement>;
   onShare?: () => void;
   /** Opens the starter templates modal. */
   onOpenTemplates?: () => void;
@@ -53,6 +55,7 @@ export function EditorNavbar({
   projectName,
   isAiSidebarOpen = false,
   onToggleAiSidebar,
+  aiToggleRef,
   onShare,
   onOpenTemplates,
   saveStatus = "idle",
@@ -105,6 +108,7 @@ export function EditorNavbar({
               Share
             </Button>
             <Button
+              ref={aiToggleRef}
               size="sm"
               className={cn("hidden md:inline-flex", brandButton)}
               onClick={onToggleAiSidebar}
@@ -165,15 +169,22 @@ function SaveButton({
   onSave?: () => Promise<boolean>;
 }) {
   const [isManualSaving, setIsManualSaving] = useState(false);
-  // A new object each time, so repeated results restart the timer.
-  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
+  // A new object each time, so repeated results restart the timer. An error
+  // already present on mount (e.g. a failed load) shows too.
+  const [feedback, setFeedback] = useState<SaveFeedback | null>(() =>
+    status === "error" ? { kind: "error" } : null,
+  );
 
-  // Autosave results: flash when the status settles (adjusted during render).
+  // Autosave results (adjusted during render): any entry into `error` shows
+  // it, including a failed load that never went through `saving`; `saved`
+  // flashes only when a save settles.
   const [prevStatus, setPrevStatus] = useState(status);
   if (status !== prevStatus) {
     setPrevStatus(status);
-    if (prevStatus === "saving" && (status === "saved" || status === "error")) {
-      setFeedback({ kind: status });
+    if (status === "error") {
+      setFeedback({ kind: "error" });
+    } else if (prevStatus === "saving" && status === "saved") {
+      setFeedback({ kind: "saved" });
     }
   }
 

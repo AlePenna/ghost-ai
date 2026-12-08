@@ -76,6 +76,8 @@ export function EdgeLabel({
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // Keep typing away from canvas shortcuts (e.g. Backspace deleting the edge).
     event.stopPropagation();
+    // Enter/Escape during IME composition confirm or cancel the candidate.
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       event.currentTarget.blur();

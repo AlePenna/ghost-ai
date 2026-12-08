@@ -1,24 +1,17 @@
 "use client";
 
 import { Check, Copy, Loader2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { AppDialog } from "@/components/editor/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { brandButton, brandGhostButton, brandInput } from "@/components/editor/editor-styles";
-
-interface Collaborator {
-  email: string;
-  name: string | null;
-  imageUrl: string | null;
-}
-
-interface CollaboratorsResponse {
-  role: "owner" | "collaborator";
-  collaborators: Collaborator[];
-  error?: string;
-}
+import {
+  brandButton,
+  brandGhostButton,
+  brandInput,
+} from "@/components/editor/editor-styles";
+import { useCollaborators } from "@/hooks/use-collaborators";
 
 interface ShareDialogProps {
   open: boolean;
@@ -26,49 +19,24 @@ interface ShareDialogProps {
   projectId: string;
 }
 
-export function ShareDialog({ open, onOpenChange, projectId }: ShareDialogProps) {
-  const endpoint = `/api/projects/${projectId}/collaborators`;
-  const [role, setRole] = useState<"owner" | "collaborator" | null>(null);
-  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+export function ShareDialog({
+  open,
+  onOpenChange,
+  projectId,
+}: ShareDialogProps) {
+  const {
+    role,
+    collaborators,
+    error,
+    setError,
+    isLoading,
+    isBusy,
+    invite,
+    remove,
+  } = useCollaborators(projectId, open);
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isBusy, setIsBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [prevOpen, setPrevOpen] = useState(open);
-
-  // Reset request state on every open, however the dialog was opened.
-  if (open !== prevOpen) {
-    setPrevOpen(open);
-    if (open) {
-      setIsLoading(true);
-      setError(null);
-    }
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    fetch(endpoint)
-      .then(async (res) => {
-        const data = (await res.json()) as CollaboratorsResponse;
-        if (!res.ok) throw new Error(data.error ?? "Failed to load");
-        if (cancelled) return;
-        setRole(data.role);
-        setCollaborators(data.collaborators);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled)
-          setError(e instanceof Error ? e.message : "Failed to load");
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, endpoint]);
 
   useEffect(
     () => () => {
@@ -77,35 +45,11 @@ export function ShareDialog({ open, onOpenChange, projectId }: ShareDialogProps)
     [],
   );
 
-  const mutate = useCallback(
-    async (method: "POST" | "DELETE", target: string) => {
-      setIsBusy(true);
-      setError(null);
-      try {
-        const res = await fetch(endpoint, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: target }),
-        });
-        const data = (await res.json()) as CollaboratorsResponse;
-        if (!res.ok) throw new Error(data.error ?? "Request failed");
-        setCollaborators(data.collaborators);
-        return true;
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Request failed");
-        return false;
-      } finally {
-        setIsBusy(false);
-      }
-    },
-    [endpoint],
-  );
-
   async function handleInvite(event: FormEvent) {
     event.preventDefault();
     const value = email.trim();
     if (!value) return;
-    if (await mutate("POST", value)) setEmail("");
+    if (await invite(value)) setEmail("");
   }
 
   async function handleCopy() {
@@ -217,7 +161,7 @@ export function ShareDialog({ open, onOpenChange, projectId }: ShareDialogProps)
                     size="icon"
                     className={brandGhostButton}
                     disabled={isBusy}
-                    onClick={() => mutate("DELETE", c.email)}
+                    onClick={() => remove(c.email)}
                     aria-label={`Remove ${c.email}`}
                   >
                     <X className="h-4 w-4" />

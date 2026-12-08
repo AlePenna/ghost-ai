@@ -35,8 +35,13 @@ interface CanvasAutosave {
   markSaved: (snapshot: CanvasSnapshot) => void;
 }
 
-function serialize(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]) {
-  return JSON.stringify(toCanvasSnapshot(nodes, edges));
+/** Null when the canvas can't be saved (see `toCanvasSnapshot`). */
+function serialize(
+  nodes: readonly CanvasNode[],
+  edges: readonly CanvasEdge[],
+): string | null {
+  const snapshot = toCanvasSnapshot(nodes, edges);
+  return snapshot ? JSON.stringify(snapshot) : null;
 }
 
 /**
@@ -55,7 +60,11 @@ export function useCanvasAutosave({
   const [request, setRequest] = useState<"idle" | "saving" | "error">("idle");
 
   const latestRef = useRef(json);
+  /** When `latestRef` last changed: the capture time sent with saves. */
+  const latestAtRef = useRef(0);
   const savedRef = useRef<string | null>(null);
+  /** Capture time of `savedRef`, so a late older result can't regress it. */
+  const savedAtRef = useRef(0);
   const enabledRef = useRef(enabled);
   const inFlightRef = useRef(false);
   const queuedRef = useRef(false);
@@ -66,11 +75,24 @@ export function useCanvasAutosave({
 
   useEffect(() => {
     latestRef.current = json;
+    latestAtRef.current = Date.now();
+  }, [json]);
+
+  useEffect(() => {
     enabledRef.current = enabled;
-  }, [json, enabled]);
+  }, [enabled]);
+
+  /** Records `body` (captured at `capturedAt`) as persisted, unless newer is. */
+  const commitSaved = useCallback((body: string, capturedAt: number) => {
+    if (capturedAt < savedAtRef.current) return;
+    savedRef.current = body;
+    savedAtRef.current = capturedAt;
+    setSavedJson(body);
+  }, []);
 
   const markSaved = useCallback((snapshot: CanvasSnapshot) => {
     const snapshotJson = serialize(snapshot.nodes, snapshot.edges);
+    if (snapshotJson === null) return;
     savedRef.current = snapshotJson;
     setSavedJson(snapshotJson);
   }, []);
@@ -94,17 +116,22 @@ export function useCanvasAutosave({
           do {
             queuedRef.current = false;
             const body = latestRef.current;
+            const capturedAt = latestAtRef.current;
             const isForced = forceRef.current;
             forceRef.current = false;
+            // Unsaveable canvas: keep the stored one rather than replace it.
+            if (body === null) {
+              setRequest("error");
+              return false;
+            }
             if (!isForced && body === savedRef.current) {
               setRequest("idle");
               continue;
             }
             setRequest("saving");
             try {
-              await putCanvas(projectId, body);
-              savedRef.current = body;
-              setSavedJson(body);
+              await putCanvas(projectId, body, capturedAt);
+              commitSaved(body, capturedAt);
               setRequest("idle");
             } catch {
               setRequest("error");
@@ -123,13 +150,22 @@ export function useCanvasAutosave({
       if (inFlightRef.current) runRef.current = run;
       return run;
     },
-    [projectId],
+    [projectId, commitSaved],
   );
 
   // Debounce: every change restarts the timer.
   useEffect(() => {
-    if (!enabled || json === savedRef.current) return;
-    const timer = window.setTimeout(() => void save(false), AUTOSAVE_DEBOUNCE_MS);
+    if (!enabled || json === null) return;
+    if (json === savedRef.current) {
+      // Back to what is stored (e.g. undo after a failed save): nothing to
+      // retry, so the earlier failure no longer applies.
+      setRequest((current) => (current === "error" ? "idle" : current));
+      return;
+    }
+    const timer = window.setTimeout(
+      () => void save(false),
+      AUTOSAVE_DEBOUNCE_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [json, enabled, save]);
 
@@ -137,9 +173,26 @@ export function useCanvasAutosave({
   useEffect(() => {
     const flushOnExit = () => {
       const body = latestRef.current;
-      if (!enabledRef.current || body === savedRef.current) return;
+      const capturedAt = latestAtRef.current;
+      if (!enabledRef.current || body === null || body === savedRef.current) {
+        return;
+      }
+      // Mark it sent so a second exit event doesn't resend it. A save loop
+      // PUT may still be in flight; the server keeps the newer capture, and
+      // `commitSaved` ignores that older result if it lands after this one.
+      const previous = savedRef.current;
+      const previousAt = savedAtRef.current;
       savedRef.current = body;
-      void putCanvas(projectId, body, { onExit: true }).catch(() => {});
+      savedAtRef.current = capturedAt;
+      putCanvas(projectId, body, capturedAt, { onExit: true }).then(
+        () => setSavedJson(body),
+        () => {
+          // Failed: the page may come back (bfcache), so retry later.
+          if (savedRef.current !== body) return;
+          savedRef.current = previous;
+          savedAtRef.current = previousAt;
+        },
+      );
     };
     window.addEventListener("pagehide", flushOnExit);
     return () => {
@@ -152,7 +205,7 @@ export function useCanvasAutosave({
 
   const isDirty = enabled && json !== savedJson;
   const status: CanvasSaveStatus =
-    request === "error"
+    request === "error" || (enabled && json === null)
       ? "error"
       : request === "saving" || isDirty
         ? "saving"

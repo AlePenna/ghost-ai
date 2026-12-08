@@ -72,6 +72,10 @@ Update this file whenever the current phase, active feature, or implementation s
 
 - Fix (project delete left canvas blob): `DELETE /api/projects/[projectId]` now deletes the row (returning `canvasJsonPath`), then calls `deleteProjectCanvas` (`lib/canvas-storage.ts`), which `del`s the recorded URL plus the fixed `canvas/{projectId}.json` path. A Blob failure is logged, not returned (the project is already gone). `saveProjectCanvas` now records the URL with `updateMany`; if the project was deleted while a save was in flight (count 0) it deletes the just-written blob and throws, so late autosaves can't leave orphans.
 
+- Refactor (review): request/persistence logic moved out of components into hooks. `hooks/use-collaborators.ts` (`useCollaborators(projectId, open)` → `{ role, collaborators, error, setError, isLoading, isBusy, invite, remove }`) owns collaborator loading (reset on each open), mutations and errors; `ShareDialog` only renders and handles the copy-link button. `hooks/use-canvas-persistence.ts` (`useCanvasPersistence({ projectId, nodes, edges, isRoomEmpty, hydrate, loadSnapshot? })` → `{ loadState, status, saveNow }`) owns the load-into-empty-room lifecycle, saved baseline (`markSaved`), autosave, cancellation and failed-load recovery; `CanvasSurface` supplies `isRoomEmpty` (live React Flow store) and `hydrate` (one `room.batch`, history clear, fit view). `loadSnapshot` defaults to `fetchSavedCanvas` and can be swapped for tests. Behavior unchanged; tsc and eslint pass.
+
+- Fix (review batch): canvas `PUT` rejects a declared `Content-Length` over 2MB before reading and measures the body in bytes; it requires `X-Canvas-Captured-At` and `saveProjectCanvas` keeps the newest capture (reads the stored `capturedAt` + ETag, drops older saves as `stale`, writes with `ifMatch`/`allowOverwrite: false`, retries up to 3 times). `putCanvas` sends the capture time and sizes keepalive in UTF-8 bytes. `toCanvasSnapshot` returns null for an unsaveable canvas (over limits) and autosave then skips the save and shows the error. Autosave: error clears when the canvas returns to the saved state; the exit save restores the saved baseline if it fails, and a late older result can't regress it. Project `PATCH`/`DELETE` filter by `ownerId` as well as `id` (404 when nothing matches); delete also removes the Liveblocks room (`deleteProjectRoom`), and `POST /api/projects` clears a stale room for the new ID (rolls back with 502 if that fails). Canvas ignores shape drops/clicks and template import while the saved canvas loads. AI sidebar: Architect panel `keepMounted`; closing from inside returns focus to the navbar AI toggle. Save button shows `error` on any entry into it (including a failed load). Edge label ignores Enter/Escape during IME composition. Avatar initials use whole code points. `context/issues.md` links fixed. Not yet checked in a browser.
+
 ## In Progress
 
 - None.
@@ -82,7 +86,7 @@ Update this file whenever the current phase, active feature, or implementation s
 
 ## Open Questions
 
-- Autosave runs in every connected client, so collaborators write the same snapshot concurrently (last write wins; content is identical since the room is shared). Opening a non-empty room also triggers one save. Consider electing one writer if Blob writes become a cost concern.
+- Autosave runs in every connected client, so collaborators write the same snapshot concurrently (the newest capture time wins; ordering relies on client clocks, so heavy clock skew can briefly keep an older snapshot until the next save). Opening a non-empty room also triggers one save. Consider electing one writer if Blob writes become a cost concern.
 
 - Slug uniqueness: fallback slug `project` (Unicode-only names) will collide once persistence exists; backend needs a suffix/ID strategy.
 

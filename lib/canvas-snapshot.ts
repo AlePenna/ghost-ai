@@ -122,12 +122,16 @@ export function parseCanvasSnapshot(value: unknown): CanvasSnapshot | null {
   return { nodes: parsedNodes, edges: parsedEdges };
 }
 
-/** Durable form of the live canvas: the same rebuild the server applies. */
+/**
+ * Durable form of the live canvas: the same rebuild the server applies. Null
+ * when the canvas can't be saved (e.g. over the node or edge limit), so
+ * callers never mistake it for an empty canvas.
+ */
 export function toCanvasSnapshot(
   nodes: readonly CanvasNode[],
   edges: readonly CanvasEdge[],
-): CanvasSnapshot {
-  return parseCanvasSnapshot({ nodes, edges }) ?? { nodes: [], edges: [] };
+): CanvasSnapshot | null {
+  return parseCanvasSnapshot({ nodes, edges });
 }
 
 export function isCanvasEmpty(snapshot: CanvasSnapshot): boolean {

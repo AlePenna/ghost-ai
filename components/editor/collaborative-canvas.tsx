@@ -31,7 +31,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -44,13 +43,12 @@ import { LiveCursors } from "@/components/editor/live-cursors";
 import { ShapePanel } from "@/components/editor/shape-panel";
 import type { CanvasTemplate } from "@/components/editor/starter-templates";
 import { useRegisterTemplateImporter } from "@/components/editor/template-import-context";
-import { useCanvasAutosave } from "@/hooks/use-canvas-autosave";
+import { useCanvasPersistence } from "@/hooks/use-canvas-persistence";
 import {
   ZOOM_ANIMATION_MS,
   useKeyboardShortcuts,
 } from "@/hooks/useKeyboardShortcuts";
-import { fetchSavedCanvas } from "@/lib/canvas-client";
-import { isCanvasEmpty } from "@/lib/canvas-snapshot";
+import type { CanvasSnapshot } from "@/lib/canvas-snapshot";
 import { SHAPE_DRAG_MIME, parseShapePayload } from "@/lib/shape-drag";
 import {
   CANVAS_EDGE_DEFAULTS,
@@ -88,13 +86,6 @@ interface CollaborativeCanvasProps {
   /** Project (and Liveblocks room) ID, used to load and autosave the canvas. */
   projectId: string;
 }
-
-/**
- * `loading`: fetching the saved canvas for an empty room. `ready`: loaded, or
- * skipped because the room already had content. `error`: the load failed, so
- * autosave stays off to avoid overwriting the saved canvas with an empty one.
- */
-type LoadState = "loading" | "ready" | "error";
 
 /** React Flow canvas whose nodes and edges live in Liveblocks Storage. */
 export function CollaborativeCanvas({ projectId }: CollaborativeCanvasProps) {
@@ -143,7 +134,12 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
         return;
       }
       if (isEditableTarget(event.target)) return;
@@ -171,88 +167,52 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [selectedNodes, selectedEdges, flowEdges, onDelete]);
 
-  // Storage is loaded (suspense), so this reflects the live room. A room with
-  // nodes or edges is active collaboration: never load over it.
-  const [loadState, setLoadState] = useState<LoadState>(() =>
-    nodes.length > 0 || edges.length > 0 ? "ready" : "loading",
+  // Storage is loaded (suspense), so this reflects the live room.
+  const isRoomEmpty = useCallback(
+    () => getNodes().length === 0 && getEdges().length === 0,
+    [getNodes, getEdges],
   );
+
+  /** Applies the saved canvas to an empty room as one non-undoable batch. */
+  const hydrate = useCallback(
+    (snapshot: CanvasSnapshot) => {
+      room.batch(() => {
+        onNodesChange(
+          snapshot.nodes.map((node) => ({ type: "add", item: node })),
+        );
+        onEdgesChange(
+          snapshot.edges.map((edge) => ({ type: "add", item: edge })),
+        );
+      });
+      // The load isn't a user edit: don't let undo remove it.
+      room.history.clear();
+      requestAnimationFrame(() => {
+        void fitView({ duration: ZOOM_ANIMATION_MS });
+      });
+    },
+    [room, onNodesChange, onEdgesChange, fitView],
+  );
+
+  const persistence = useCanvasPersistence({
+    projectId,
+    nodes,
+    edges,
+    isRoomEmpty,
+    hydrate,
+  });
+  useReportCanvasSave(persistence.status, persistence.saveNow);
+  // While the saved canvas loads, local inserts would make the empty room
+  // look populated, so the load would be skipped and autosave would then
+  // overwrite the saved canvas. Hold them off until the load settles.
+  const isLoadingSaved = persistence.loadState === "loading";
 
   // Fit once on open when the room already has content. Not the `fitView`
   // prop: on an empty canvas React Flow keeps that fit queued until the first
   // node appears, so the first drop would zoom and pan the viewport.
-  const hadContentOnMount = useRef(loadState === "ready");
+  const hadContentOnMount = useRef(nodes.length > 0 || edges.length > 0);
   useEffect(() => {
     if (hadContentOnMount.current) void fitView();
   }, [fitView]);
-  const autosave = useCanvasAutosave({
-    projectId,
-    nodes,
-    edges,
-    enabled: loadState === "ready",
-  });
-  const { markSaved, saveNow: autosaveNow } = autosave;
-
-  useEffect(() => {
-    if (loadState !== "loading") return;
-    let cancelled = false;
-
-    fetchSavedCanvas(projectId).then(
-      (snapshot) => {
-        if (cancelled) return;
-        // Re-check: a collaborator may have drawn while the request ran.
-        const roomIsEmpty = getNodes().length === 0 && getEdges().length === 0;
-        if (roomIsEmpty) {
-          if (snapshot && !isCanvasEmpty(snapshot)) {
-            room.batch(() => {
-              onNodesChange(
-                snapshot.nodes.map((node) => ({ type: "add", item: node })),
-              );
-              onEdgesChange(
-                snapshot.edges.map((edge) => ({ type: "add", item: edge })),
-              );
-            });
-            // The load isn't a user edit: don't let undo remove it.
-            room.history.clear();
-            requestAnimationFrame(() => {
-              void fitView({ duration: ZOOM_ANIMATION_MS });
-            });
-          }
-          // Matches what is stored (or an empty canvas when nothing is), so
-          // autosave only writes after a real change.
-          markSaved(snapshot ?? { nodes: [], edges: [] });
-        }
-        setLoadState("ready");
-      },
-      () => {
-        if (!cancelled) setLoadState("error");
-      },
-    );
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    loadState,
-    projectId,
-    room,
-    getNodes,
-    getEdges,
-    onNodesChange,
-    onEdgesChange,
-    fitView,
-    markSaved,
-  ]);
-
-  // After a failed load, a manual save is an explicit choice to keep what is
-  // on screen, so it also turns autosave back on.
-  const saveNow = useCallback(() => {
-    setLoadState((state) => (state === "error" ? "ready" : state));
-    return autosaveNow();
-  }, [autosaveNow]);
-  useReportCanvasSave(
-    loadState === "error" ? "error" : autosave.status,
-    saveNow,
-  );
 
   /** Broadcasts the pointer in flow coordinates (Liveblocks throttles it). */
   const handleMouseMove = useCallback(
@@ -280,6 +240,7 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
       point: XYPosition,
       anchor: XYPosition = CENTER_ANCHOR,
     ) => {
+      if (isLoadingSaved) return;
       const position = screenToFlowPosition(point);
       const node: CanvasNode = {
         // Random UUIDs stay unique across collaborators adding nodes at once.
@@ -295,7 +256,7 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
       };
       onNodesChange([{ type: "add", item: node }]);
     },
-    [onNodesChange, screenToFlowPosition],
+    [isLoadingSaved, onNodesChange, screenToFlowPosition],
   );
 
   /**
@@ -305,6 +266,7 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
    */
   const importTemplate = useCallback(
     (template: CanvasTemplate) => {
+      if (isLoadingSaved) return;
       room.batch(() => {
         // Read the live store, not render-captured arrays, so nothing added
         // since the last render survives and the callback identity is stable.
@@ -328,6 +290,7 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
       });
     },
     [
+      isLoadingSaved,
       room,
       getNodes,
       getEdges,
@@ -339,11 +302,15 @@ function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
   );
   useRegisterTemplateImporter(importTemplate);
 
-  const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes(SHAPE_DRAG_MIME)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  }, []);
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (isLoadingSaved) return;
+      if (!event.dataTransfer.types.includes(SHAPE_DRAG_MIME)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    [isLoadingSaved],
+  );
 
   /**
    * Drop: place the node where its drag ghost was, i.e. with the grab point
