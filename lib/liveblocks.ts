@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Liveblocks } from "@liveblocks/node";
+import { Liveblocks, LiveblocksError } from "@liveblocks/node";
 
 const globalForLiveblocks = globalThis as unknown as {
   liveblocks?: Liveblocks;
@@ -46,4 +46,17 @@ export function getUserColor(userId: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return CURSOR_COLORS[(hash >>> 0) % CURSOR_COLORS.length];
+}
+
+/**
+ * Deletes the project's Liveblocks room (its Storage holds the live canvas).
+ * A room that doesn't exist is not an error.
+ */
+export async function deleteProjectRoom(projectId: string): Promise<void> {
+  try {
+    await getLiveblocks().deleteRoom(projectId);
+  } catch (error) {
+    if (error instanceof LiveblocksError && error.status === 404) return;
+    throw error;
+  }
 }

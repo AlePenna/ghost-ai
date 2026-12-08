@@ -6,6 +6,7 @@ import {
   useRedo,
   useRoom,
   useUndo,
+  useUpdateMyPresence,
 } from "@liveblocks/react/suspense";
 import { useLiveblocksFlow } from "@liveblocks/react-flow";
 import {
@@ -15,6 +16,9 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  getConnectedEdges,
+  useEdges,
+  useNodes,
   useReactFlow,
   type DefaultEdgeOptions,
   type EdgeTypes,
@@ -22,18 +26,29 @@ import {
   type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useCallback, useRef, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import { CanvasControls } from "@/components/editor/canvas-controls";
 import { CanvasEdge as CanvasEdgeRenderer } from "@/components/editor/canvas-edge";
 import { CanvasNode as CanvasNodeRenderer } from "@/components/editor/canvas-node";
+import { useReportCanvasSave } from "@/components/editor/canvas-save-context";
+import { LiveCursors } from "@/components/editor/live-cursors";
 import { ShapePanel } from "@/components/editor/shape-panel";
 import type { CanvasTemplate } from "@/components/editor/starter-templates";
 import { useRegisterTemplateImporter } from "@/components/editor/template-import-context";
+import { useCanvasPersistence } from "@/hooks/use-canvas-persistence";
 import {
   ZOOM_ANIMATION_MS,
   useKeyboardShortcuts,
 } from "@/hooks/useKeyboardShortcuts";
+import type { CanvasSnapshot } from "@/lib/canvas-snapshot";
 import { SHAPE_DRAG_MIME, parseShapePayload } from "@/lib/shape-drag";
 import {
   CANVAS_EDGE_DEFAULTS,
@@ -56,16 +71,32 @@ const edgeTypes: EdgeTypes = { [CANVAS_EDGE_TYPE]: CanvasEdgeRenderer };
  */
 const defaultEdgeOptions: DefaultEdgeOptions = CANVAS_EDGE_DEFAULTS;
 
+const CENTER_ANCHOR: XYPosition = { x: 0.5, y: 0.5 };
+
+/** True when the event comes from a field the user is typing in. */
+function isEditableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+interface CollaborativeCanvasProps {
+  /** Project (and Liveblocks room) ID, used to load and autosave the canvas. */
+  projectId: string;
+}
+
 /** React Flow canvas whose nodes and edges live in Liveblocks Storage. */
-export function CollaborativeCanvas() {
+export function CollaborativeCanvas({ projectId }: CollaborativeCanvasProps) {
   return (
     <ReactFlowProvider>
-      <CanvasSurface />
+      <CanvasSurface projectId={projectId} />
     </ReactFlowProvider>
   );
 }
 
-function CanvasSurface() {
+function CanvasSurface({ projectId }: CollaborativeCanvasProps) {
   const { nodes, edges, onNodesChange, onEdgesChange, onConnect, onDelete } =
     useLiveblocksFlow<CanvasNode, CanvasEdge>({
       suspense: true,
@@ -80,19 +111,144 @@ function CanvasSurface() {
   const canUndo = useCanUndo();
   const canRedo = useCanRedo();
   useKeyboardShortcuts({ reactFlow, onUndo: undo, onRedo: redo });
+  const updateMyPresence = useUpdateMyPresence();
   const surfaceRef = useRef<HTMLDivElement>(null);
 
-  /** Adds a node of `shape` centered on `center` (screen coordinates). */
+  // Selection is local to this viewer; deletion itself goes through Storage.
+  const flowNodes = useNodes<CanvasNode>();
+  const flowEdges = useEdges<CanvasEdge>();
+  const selectedNodes = useMemo(
+    () => flowNodes.filter((node) => node.selected),
+    [flowNodes],
+  );
+  const selectedEdges = useMemo(
+    () => flowEdges.filter((edge) => edge.selected),
+    [flowEdges],
+  );
+
+  /**
+   * Delete/Backspace removes the selection through Liveblocks' `onDelete`
+   * mutation (React Flow's own key deletion is off), so every client sees it.
+   * Edges attached to deleted nodes go too, or they would dangle in Storage.
+   */
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (isEditableTarget(event.target)) return;
+      // Only when focus is on the canvas or nowhere (e.g. after a pane
+      // click), never from the navbar, sidebars or dialogs.
+      const target = event.target;
+      const fromCanvas =
+        target === document.body ||
+        (target instanceof Node && surfaceRef.current?.contains(target));
+      if (!fromCanvas) return;
+      if (selectedNodes.length === 0 && selectedEdges.length === 0) return;
+
+      event.preventDefault();
+      const edgeIds = new Set(selectedEdges.map((edge) => edge.id));
+      const connectedEdges = getConnectedEdges(selectedNodes, flowEdges).filter(
+        (edge) => !edgeIds.has(edge.id),
+      );
+      onDelete({
+        nodes: selectedNodes,
+        edges: [...selectedEdges, ...connectedEdges],
+      });
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedNodes, selectedEdges, flowEdges, onDelete]);
+
+  // Storage is loaded (suspense), so this reflects the live room.
+  const isRoomEmpty = useCallback(
+    () => getNodes().length === 0 && getEdges().length === 0,
+    [getNodes, getEdges],
+  );
+
+  /** Applies the saved canvas to an empty room as one non-undoable batch. */
+  const hydrate = useCallback(
+    (snapshot: CanvasSnapshot) => {
+      room.batch(() => {
+        onNodesChange(
+          snapshot.nodes.map((node) => ({ type: "add", item: node })),
+        );
+        onEdgesChange(
+          snapshot.edges.map((edge) => ({ type: "add", item: edge })),
+        );
+      });
+      // The load isn't a user edit: don't let undo remove it.
+      room.history.clear();
+      requestAnimationFrame(() => {
+        void fitView({ duration: ZOOM_ANIMATION_MS });
+      });
+    },
+    [room, onNodesChange, onEdgesChange, fitView],
+  );
+
+  const persistence = useCanvasPersistence({
+    projectId,
+    nodes,
+    edges,
+    isRoomEmpty,
+    hydrate,
+  });
+  useReportCanvasSave(persistence.status, persistence.saveNow);
+  // While the saved canvas loads, local inserts would make the empty room
+  // look populated, so the load would be skipped and autosave would then
+  // overwrite the saved canvas. Hold them off until the load settles.
+  const isLoadingSaved = persistence.loadState === "loading";
+
+  // Fit once on open when the room already has content. Not the `fitView`
+  // prop: on an empty canvas React Flow keeps that fit queued until the first
+  // node appears, so the first drop would zoom and pan the viewport.
+  const hadContentOnMount = useRef(nodes.length > 0 || edges.length > 0);
+  useEffect(() => {
+    if (hadContentOnMount.current) void fitView();
+  }, [fitView]);
+
+  /** Broadcasts the pointer in flow coordinates (Liveblocks throttles it). */
+  const handleMouseMove = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      updateMyPresence({
+        cursor: screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+      });
+    },
+    [screenToFlowPosition, updateMyPresence],
+  );
+
+  const handleMouseLeave = useCallback(() => {
+    updateMyPresence({ cursor: null });
+  }, [updateMyPresence]);
+
+  /**
+   * Adds a node of `shape` so that the point `anchor` (fractions of its size;
+   * 0.5/0.5 is the center) sits at `point` (screen coordinates).
+   * `screenToFlowPosition` accounts for the canvas rect, pan and zoom.
+   */
   const addShape = useCallback(
-    (shape: NodeShape, size: NodeSize, center: XYPosition) => {
-      const position = screenToFlowPosition(center);
+    (
+      shape: NodeShape,
+      size: NodeSize,
+      point: XYPosition,
+      anchor: XYPosition = CENTER_ANCHOR,
+    ) => {
+      if (isLoadingSaved) return;
+      const position = screenToFlowPosition(point);
       const node: CanvasNode = {
         // Random UUIDs stay unique across collaborators adding nodes at once.
         id: `${shape}-${crypto.randomUUID()}`,
         type: CANVAS_NODE_TYPE,
         position: {
-          x: position.x - size.width / 2,
-          y: position.y - size.height / 2,
+          x: position.x - size.width * anchor.x,
+          y: position.y - size.height * anchor.y,
         },
         width: size.width,
         height: size.height,
@@ -100,7 +256,7 @@ function CanvasSurface() {
       };
       onNodesChange([{ type: "add", item: node }]);
     },
-    [onNodesChange, screenToFlowPosition],
+    [isLoadingSaved, onNodesChange, screenToFlowPosition],
   );
 
   /**
@@ -110,6 +266,7 @@ function CanvasSurface() {
    */
   const importTemplate = useCallback(
     (template: CanvasTemplate) => {
+      if (isLoadingSaved) return;
       room.batch(() => {
         // Read the live store, not render-captured arrays, so nothing added
         // since the last render survives and the callback identity is stable.
@@ -133,6 +290,7 @@ function CanvasSurface() {
       });
     },
     [
+      isLoadingSaved,
       room,
       getNodes,
       getEdges,
@@ -144,13 +302,20 @@ function CanvasSurface() {
   );
   useRegisterTemplateImporter(importTemplate);
 
-  const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes(SHAPE_DRAG_MIME)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  }, []);
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (isLoadingSaved) return;
+      if (!event.dataTransfer.types.includes(SHAPE_DRAG_MIME)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    [isLoadingSaved],
+  );
 
-  /** Drop: center the node on the cursor. */
+  /**
+   * Drop: place the node where its drag ghost was, i.e. with the grab point
+   * (the ghost's center) under the cursor.
+   */
   const handleDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       const payload = parseShapePayload(
@@ -158,10 +323,12 @@ function CanvasSurface() {
       );
       if (!payload) return;
       event.preventDefault();
-      addShape(payload.shape, payload.size, {
-        x: event.clientX,
-        y: event.clientY,
-      });
+      addShape(
+        payload.shape,
+        payload.size,
+        { x: event.clientX, y: event.clientY },
+        payload.anchor,
+      );
     },
     [addShape],
   );
@@ -196,9 +363,12 @@ function CanvasSurface() {
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onDelete={onDelete}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
         connectionMode={ConnectionMode.Loose}
+        // Deletion is handled above through Liveblocks, not React Flow keys.
+        deleteKeyCode={null}
         colorMode="dark"
-        fitView
         className="bg-base!"
       >
         <Background
@@ -219,6 +389,7 @@ function CanvasSurface() {
           nodeColor="var(--bg-subtle)"
         />
       </ReactFlow>
+      <LiveCursors />
       <ShapePanel onActivateShape={handleActivateShape} />
       <CanvasControls
         reactFlow={reactFlow}

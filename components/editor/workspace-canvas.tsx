@@ -11,6 +11,7 @@ import { useState, type ReactNode } from "react";
 
 import { CanvasErrorBoundary } from "@/components/editor/canvas-error-boundary";
 import { CollaborativeCanvas } from "@/components/editor/collaborative-canvas";
+import { PresenceAvatars } from "@/components/editor/presence-avatars";
 
 interface WorkspaceCanvasProps {
   /** Liveblocks room ID (same as the project ID). */
@@ -24,15 +25,18 @@ export function WorkspaceCanvas({ roomId }: WorkspaceCanvasProps) {
       <LiveblocksProvider authEndpoint="/api/liveblocks-auth">
         <RoomProvider
           id={roomId}
-          initialPresence={{ cursor: null, isThinking: false }}
+          initialPresence={{ cursor: null, thinking: false }}
         >
           <CanvasErrorBoundary fallback={<CanvasError />}>
             <RoomConnection>
               <ClientSideSuspense fallback={<CanvasLoading />}>
-                <CollaborativeCanvas />
+                <CollaborativeCanvas projectId={roomId} />
               </ClientSideSuspense>
             </RoomConnection>
           </CanvasErrorBoundary>
+          {/* Outside the canvas boundaries: the UserButton must stay usable
+              while the canvas connects or fails. */}
+          <PresenceAvatars />
         </RoomProvider>
       </LiveblocksProvider>
     </main>

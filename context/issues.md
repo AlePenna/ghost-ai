@@ -55,11 +55,11 @@ boundary hydrates.
 Render the Clerk button only after hydration, so the hydration render always
 matches the server output (`null`):
 
-1. Added [`hooks/use-is-hydrated.ts`](hooks/use-is-hydrated.ts), which uses
+1. Added [`hooks/use-is-hydrated.ts`](../hooks/use-is-hydrated.ts), which uses
    `useSyncExternalStore` with a server snapshot of `false` and a client
    snapshot of `true`. React uses the server snapshot during hydration, then
    re-renders with `true`. This needs no `useEffect` + `setState`.
-2. In [`components/editor/editor-navbar.tsx`](components/editor/editor-navbar.tsx),
+2. In [`components/editor/editor-navbar.tsx`](../components/editor/editor-navbar.tsx),
    `<UserButton />` now renders only when `isHydrated` is true, inside a fixed
    `h-7 w-7` slot so the navbar doesn't shift when the avatar appears.
 
@@ -159,23 +159,23 @@ After documenting all issues fix all of the above so that:
 
 ### Solution
 
-- [`components/editor/editor-shell.tsx`](components/editor/editor-shell.tsx):
+- [`components/editor/editor-shell.tsx`](../components/editor/editor-shell.tsx):
   the workspace area is a single `relative overflow-hidden bg-base` container.
   The canvas fills it and both sidebars are absolute overlays (`z-30`) on top.
   It sets `--canvas-inset-right` on desktop while the AI panel is open.
-- [`components/editor/workspace-canvas.tsx`](components/editor/workspace-canvas.tsx):
+- [`components/editor/workspace-canvas.tsx`](../components/editor/workspace-canvas.tsx):
   `<main>` is `absolute inset-0 bg-base`, with no border, radius, or padding.
-- [`components/editor/collaborative-canvas.tsx`](components/editor/collaborative-canvas.tsx):
+- [`components/editor/collaborative-canvas.tsx`](../components/editor/collaborative-canvas.tsx):
   `<Background bgColor="var(--bg-base)">` so the dotted pattern sits on the
   page color edge to edge. The `MiniMap` shifts left by `--canvas-inset-right`
   so the AI panel doesn't cover it.
-- [`components/editor/project-sidebar.tsx`](components/editor/project-sidebar.tsx):
+- [`components/editor/project-sidebar.tsx`](../components/editor/project-sidebar.tsx):
   always mounted, `bg-background/90 backdrop-blur-md shadow-2xl`. It closes
   with `-translate-x-[calc(100%+2rem)]` plus `invisible`, and
   `transition-[translate,visibility]` applies `visibility: hidden` only after
   the slide ends, so no edge or shadow stays visible. `inert` and
   `aria-hidden` keep it out of focus and the a11y tree while closed.
-- [`components/editor/ai-sidebar.tsx`](components/editor/ai-sidebar.tsx) (new):
+- [`components/editor/ai-sidebar.tsx`](../components/editor/ai-sidebar.tsx) (new):
   the AI panel is pulled out of the shell and uses the same floating and
   sliding treatment on the right (desktop only).
 - Drag and drop is unchanged: the drop target is the full-size canvas wrapper,
@@ -197,15 +197,15 @@ a connection from a handle, so there was nothing to drag from, and `onConnect`
 
 ### Solution
 
-- [`components/editor/canvas-node.tsx`](components/editor/canvas-node.tsx):
+- [`components/editor/canvas-node.tsx`](../components/editor/canvas-node.tsx):
   a `source` handle on each side (top/right/bottom/left, id = side). With
   the canvas's existing `ConnectionMode.Loose`, any handle can start or end an
   edge. Per `ui-context.md` they are small white circles, transparent until the
   node is hovered (`group-hover`). They still accept drops while transparent.
-- [`components/editor/canvas-edge.tsx`](components/editor/canvas-edge.tsx)
+- [`components/editor/canvas-edge.tsx`](../components/editor/canvas-edge.tsx)
   (new): `canvasEdge` renderer, a smooth-step path (`getSmoothStepPath`), 1.25px, stroke `EDGE_COLOR`
   (`#f8fafc`, in `types/canvas.ts`), brand accent when selected.
-- [`components/editor/collaborative-canvas.tsx`](components/editor/collaborative-canvas.tsx):
+- [`components/editor/collaborative-canvas.tsx`](../components/editor/collaborative-canvas.tsx):
   registers `edgeTypes` and passes `defaultEdgeOptions`
   (`type: canvasEdge`, closed-arrow `markerEnd`). React Flow merges these into
   the connection before `onConnect`, so Liveblocks stores the edge with its

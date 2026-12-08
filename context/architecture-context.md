@@ -28,6 +28,9 @@
 - Project records, spec records, and task run records belong in PostgreSQL.
 - Canvas content and Markdown output are stored in and retrieved from Vercel Blob.
 - The blob URL is stored in the database (`canvasJsonPath`, `filePath`) as the reference to the artifact.
+- The Blob store is private: blobs are written with `access: "private"` and only read server-side through access-checked API routes, never fetched by the browser directly.
+- Canvas saves are ordered by the client capture time (`X-Canvas-Captured-At`, stored as `capturedAt` in the blob). The server drops a save older than the stored canvas and writes with Blob `ifMatch`, so a delayed or concurrent older save never replaces a newer one.
+- Deleting a project also deletes its Liveblocks room; creating a project clears any leftover room with the same ID (IDs can be client-chosen).
 
 ## Auth and Collaboration Model
 

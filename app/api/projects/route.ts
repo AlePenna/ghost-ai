@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 
+import { deleteProjectRoom } from "@/lib/liveblocks";
 import { prisma } from "@/lib/prisma";
 
 const DEFAULT_NAME = "Untitled Project";
@@ -37,7 +38,9 @@ export async function POST(request: Request) {
       ? (body as { name: unknown }).name
       : undefined;
   const name =
-    typeof rawName === "string" && rawName.trim() ? rawName.trim() : DEFAULT_NAME;
+    typeof rawName === "string" && rawName.trim()
+      ? rawName.trim()
+      : DEFAULT_NAME;
 
   // Optional client-supplied ID keeps the project ID aligned with its
   // Liveblocks room ID. Falls back to the schema's cuid() when absent.
@@ -45,19 +48,38 @@ export async function POST(request: Request) {
     body && typeof body === "object" && "id" in body
       ? (body as { id: unknown }).id
       : undefined;
-  if (rawId !== undefined && (typeof rawId !== "string" || !ID_PATTERN.test(rawId))) {
+  if (
+    rawId !== undefined &&
+    (typeof rawId !== "string" || !ID_PATTERN.test(rawId))
+  ) {
     return Response.json({ error: "Invalid id" }, { status: 400 });
   }
 
+  let project;
   try {
-    const project = await prisma.project.create({
+    project = await prisma.project.create({
       data: { ...(rawId ? { id: rawId } : {}), ownerId: userId, name },
     });
-    return Response.json({ project }, { status: 201 });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "P2002") {
       return Response.json({ error: "ID already exists" }, { status: 409 });
     }
     throw e;
   }
+
+  // IDs can be client-chosen, so one may match a deleted project whose room
+  // cleanup failed. Clear any such room before anyone can join it, or the
+  // new project would open on the old canvas.
+  try {
+    await deleteProjectRoom(project.id);
+  } catch (error) {
+    console.error("Failed to clear stale project room", error);
+    await prisma.project.delete({ where: { id: project.id } });
+    return Response.json(
+      { error: "Failed to create project" },
+      { status: 502 },
+    );
+  }
+
+  return Response.json({ project }, { status: 201 });
 }

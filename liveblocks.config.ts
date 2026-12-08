@@ -17,7 +17,7 @@ declare global {
       /** Null when the pointer is outside the canvas. */
       cursor: CursorPosition | null;
       /** True while this user's AI request is running. */
-      isThinking: boolean;
+      thinking: boolean;
     };
 
     UserMeta: {

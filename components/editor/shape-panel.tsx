@@ -61,6 +61,10 @@ function DragPreviews({
   );
 }
 
+function clamp01(value: number) {
+  return Math.min(1, Math.max(0, value));
+}
+
 interface ShapePanelProps {
   /** Click/keyboard activation: add the shape at the canvas center. */
   onActivateShape: (shape: NodeShape) => void;
@@ -75,14 +79,27 @@ export function ShapePanel({ onActivateShape }: ShapePanelProps) {
 
   function handleDragStart(event: DragEvent<HTMLButtonElement>, shape: NodeShape) {
     const size = DEFAULT_SHAPE_SIZES[shape];
-    event.dataTransfer.setData(SHAPE_DRAG_MIME, serializeShapePayload({ shape, size }));
-    event.dataTransfer.effectAllowed = "copy";
-
-    // Center the ghost on the cursor, matching where the node is dropped.
     const preview = previewRefs.current[shape];
+    let anchor = { x: 0.5, y: 0.5 };
     if (preview) {
+      // Hold the shape ghost by its center, so the node drops centered on
+      // the cursor.
       event.dataTransfer.setDragImage(preview, size.width / 2, size.height / 2);
+    } else {
+      // No ghost: the browser drags the button image from the grab point.
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        anchor = {
+          x: clamp01((event.clientX - rect.left) / rect.width),
+          y: clamp01((event.clientY - rect.top) / rect.height),
+        };
+      }
     }
+    event.dataTransfer.setData(
+      SHAPE_DRAG_MIME,
+      serializeShapePayload({ shape, size, anchor }),
+    );
+    event.dataTransfer.effectAllowed = "copy";
   }
 
   return (
